@@ -1,0 +1,39 @@
+# Archivos de vídeo y audio (evita subir archivos multimedia pesados)
+*.mkv
+*.mp4
+*.avi
+*.mov
+*.wmv
+*.flv
+*.webm
+*.wav
+*.mp3
+*.ac3
+*.aac
+*.flac
+*.ogg
+
+# Archivos temporales y salidas generadas por el script
+_temp_*
+comparativa_ondas.png
+mapa_sincronizacion.txt
+
+# Caché y entornos virtuales de Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+env/
+.venv/
+
+# Archivos de configuración de editores (VS Code, PyCharm)
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Archivos del sistema operativo (Windows / macOS)
+Thumbs.db
+desktop.ini
+.DS_Store
