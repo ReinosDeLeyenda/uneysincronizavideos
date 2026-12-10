@@ -4,7 +4,7 @@ import librosa
 from scipy.io import wavfile
 
 from ffmpeg_utils import inspeccionar_pistas, extraer_pista_wav, crear_mkv_dual_lossless_tramos
-from audio_sync import evaluar_capitulo_fusion
+from fusion_sync import evaluar_capitulo_fusion
 from idioma_utils import clasificar_pistas_archivo
 from montaje_utils import ensamblar_tramos_en_buffer
 
@@ -57,3 +57,4 @@ def ejecutar_modo_fusion(
     log_fn("COMPLETADO CON EXITO!")
     if on_exito:
         on_exito(f"{os.path.basename(ruta_salida)}\n\nModo: Fusion 2->1 en {codec_salida} ({sr_nativo}Hz)")
+

@@ -82,7 +82,13 @@ def clasificar_pistas_archivo(ruta_f, idx, sr_analisis, aplicar_pal, modelo_idio
     if not pistas_es:
         return None, None, None, False
 
-    pistas_es.sort(key=lambda x: x[0], reverse=True)
+    def peso_codec(item):
+        prob, p, _ = item
+        c = p.get("codec", "").lower()
+        bonus = 0.15 if any(k in c for k in ["dts", "truehd", "eac3", "ac3", "flac"]) else 0.0
+        return prob + bonus
+
+    pistas_es.sort(key=peso_codec, reverse=True)
     _, p_spa_sel, y_spa = pistas_es[0]
 
     tiene_en = usar_aux and len(pistas_en_aux) > 0
@@ -95,3 +101,49 @@ def clasificar_pistas_archivo(ruta_f, idx, sr_analisis, aplicar_pal, modelo_idio
         log_fn(f"   Seleccion: Solo Espanol=#0:{p_spa_sel['pos']}")
 
     return p_spa_sel, y_spa, y_ref, tiene_en
+
+def transcribir_pista_a_lista(modelo, y_audio, sr, idioma="es"):
+    """Transcribe el audio completo usando faster-whisper y devuelve [(inicio_seg, fin_seg, texto), ...]."""
+    if sr != 16000:
+        y_16k = librosa.resample(y_audio, orig_sr=sr, target_sr=16000)
+    else:
+        y_16k = y_audio
+
+    segmentos, _ = modelo.transcribe(
+        y_16k.astype(np.float32),
+        language=idioma,
+        beam_size=1,
+        vad_filter=True,
+        vad_parameters=dict(min_silence_duration_ms=500)
+    )
+    resultado = []
+    for seg in segmentos:
+        txt = seg.text.strip()
+        if txt:
+            resultado.append((float(seg.start), float(seg.end), txt))
+    return resultado
+
+def guardar_comparativa_transcripcion(ruta_txt, nombre_fuente, trans_orig, trans_final):
+    """Guarda un archivo de texto legible comparando marcas de tiempo y dialogos antes y despues."""
+    def fmt_t(seg):
+        m = int(seg // 60)
+        s = seg % 60
+        return f"{m:02d}:{s:05.2f}"
+
+    lineas = [
+        "==========================================================================",
+        f"COMPARATIVA DE TRANSCRIPCION - FUENTE: {nombre_fuente}",
+        "==========================================================================\n",
+        "--- 1. PISTA FINAL SINCRONIZADA (EN EL MKV 1080p) ---"
+    ]
+    for ini, fin, txt in trans_final:
+        lineas.append(f"[{fmt_t(ini)} -> {fmt_t(fin)}] {txt}")
+
+    lineas.append("\n--- 2. PISTA CASTELLANO ORIGINAL (SIN SINCRONIZAR) ---")
+    for ini, fin, txt in trans_orig:
+        lineas.append(f"[{fmt_t(ini)} -> {fmt_t(fin)}] {txt}")
+
+    with open(ruta_txt, "w", encoding="utf-8") as f:
+        f.write("\n".join(lineas))
+
+

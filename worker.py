@@ -7,7 +7,7 @@ from faster_whisper import WhisperModel
 from ffmpeg_utils import inspeccionar_pistas, extraer_pista_wav, crear_mkv_dual_directo, crear_mkv_dual_lossless_tramos
 from audio_sync import evaluar_sincronizacion_sin_perdida
 from visualizador import generar_imagen_ondas
-from idioma_utils import obtener_duracion_archivo, clasificar_pistas_archivo
+from idioma_utils import obtener_duracion_archivo, clasificar_pistas_archivo, transcribir_pista_a_lista, guardar_comparativa_transcripcion
 from montaje_utils import ensamblar_tramos_en_buffer, generar_vista_previa_rapida
 from fusion_worker import ejecutar_modo_fusion
 
@@ -27,6 +27,8 @@ def procesar_un_episodio(config, log_fn, modelo_idioma=None):
     prioridad_pista1 = config.get("prioridad_pista1", "spa")
     codec_salida = config.get("codec_salida", "FLAC Lossless")
     forzar_recod = config.get("forzar_recodificar", False)
+    hacer_transcripcion = config.get("generar_transcripcion", False)
+    hacer_debug = config.get("guardar_debug", False)
 
     try:
         if modelo_idioma is None:
@@ -41,6 +43,7 @@ def procesar_un_episodio(config, log_fn, modelo_idioma=None):
         extraer_pista_wav(ruta_en, 0, wav_1080, sr=sr_analisis, aplicar_pal_ntsc=False, mono=True)
         y_1080_en, _ = librosa.load(wav_1080, sr=sr_analisis)
         dur_1080 = len(y_1080_en) / sr_analisis
+        segs_1080_en = None
         etiqueta_p1 = "Ingles" if prioridad_pista1 == "eng" else "Espanol"
 
         if modo == "fusion":
@@ -69,7 +72,7 @@ def procesar_un_episodio(config, log_fn, modelo_idioma=None):
                 log_fn("   [!] Descartada: Sin pista en espanol valida.")
                 continue
 
-            res_sync = evaluar_sincronizacion_sin_perdida(y_1080_en, y_ref, y_spa, sr_analisis, ajuste_seg, nombre, log_fn, tiene_ingles=tiene_en)
+            res_sync = evaluar_sincronizacion_sin_perdida(y_1080_en, y_ref, y_spa, sr_analisis, ajuste_seg, nombre, log_fn, tiene_ingles=tiene_en, segs_1080_en=segs_1080_en, modelo_whisper=modelo_idioma)
             if res_sync is not None and res_sync["score"] > 0:
                 if res_sync["score"] < 0.22:
                     log_fn(f"   [!] RECHAZADO (Posible capitulo distinto): Score {res_sync['score']:.3f}")
@@ -79,11 +82,11 @@ def procesar_un_episodio(config, log_fn, modelo_idioma=None):
                 candidatos.append({"nombre": nombre, "ruta_f": ruta_f, "p_spa_info": p_spa_sel, "aplicar_pal": aplicar_pal, "y_spa_orig": y_spa, "tiene_en": tiene_en, **res_sync})
 
         if not candidatos:
-            raise RuntimeError("Ninguna de las fuentes logro sincronizarse con el video 1080p.")
+            raise RuntimeError("Ninguna de las fuentes proporcionadas logro sincronizarse con el video 1080p.")
 
         candidatos.sort(key=lambda x: x["score"], reverse=True)
         ganador = candidatos[0]
-        log_fn(f"\n3/4 GANADOR: {ganador['nombre']} ({ganador['p_spa_info']['codec'].upper()} | Score: {ganador['score']:.3f})")
+        log_fn(f"\n==========================================\n3/4 GANADOR: {ganador['nombre']} ({ganador['p_spa_info']['codec'].upper()} | Score: {ganador['score']:.3f})\n==========================================")
 
         if ganador["es_lineal"]:
             log_fn(f"4/4 Creando MKV Dual SIN RECODIFICAR (-c:a copy | Offset {ganador['offset_med']:+.3f}s | Pista 1: {etiqueta_p1})...")
@@ -110,6 +113,48 @@ def procesar_un_episodio(config, log_fn, modelo_idioma=None):
 
         ganador["pista"] = pista_vis
         generar_imagen_ondas(y_1080_en, candidatos, sr_analisis, ruta_imagen="comparativa_ondas.png")
+
+        # Guardar informe tecnico detallado (_debug.txt) si esta activado
+        if hacer_debug:
+            try:
+                base_dbg, _ = os.path.splitext(ruta_salida)
+                ruta_dbg = f"{base_dbg}_debug.txt"
+                dbg = ganador.get("debug_info", {})
+                lineas_dbg = [
+                    f"=== INFORME DEBUG DE SINCRONIZACION ===",
+                    f"Master 1080p: {os.path.basename(ruta_en)} ({fps_en} fps | {dur_1080:.3f}s)",
+                    f"Ganador: {ganador['nombre']} (Aplica PAL->NTSC: {ganador['aplicar_pal']})",
+                    f"Pista SPA elegida: {ganador['p_spa_info']}",
+                    f"Tiene Ingles Auxiliar: {dbg.get('tiene_ingles')} | Desfase interno SPA/ENG: {dbg.get('desfase_interno_spa_eng')}s",
+                    f"Modo aplicado: {'COPIA DIRECTA' if dbg.get('es_lineal_directo') else 'MONTAJE POR TRAMOS'} | Offset mediano: {dbg.get('offset_med')}s",
+                    f"\n--- TABLA DE ANCLAS (Tiempo Origen -> Offset Calculado [Confianza]) ---"
+                ]
+                for t_o, off_o, c_o in dbg.get("anclas_brutas", []):
+                    m, s = int(t_o // 60), t_o % 60
+                    lineas_dbg.append(f"  {m:02d}:{s:05.2f} ({t_o:7.2f}s) -> Offset: {off_o:+8.3f}s | Conf: {c_o:.3f}")
+                lineas_dbg.append("\n--- MALLA FINAL APLICADA EN EL MONTAJE (Cada 15s y en cortes) ---")
+                af = dbg.get("anclas_finales", [])
+                for idx_f, (tf, of) in enumerate(af):
+                    es_corte = idx_f > 0 and abs(of - af[idx_f-1][1]) > 0.3
+                    if es_corte or idx_f % 3 == 0:
+                        mf, sf = int(tf // 60), tf % 60
+                        marca = "  <-- CORTE DE ACTO" if es_corte else ""
+                        lineas_dbg.append(f"  Origen {mf:02d}:{sf:05.2f} ({tf:7.2f}s) -> Destino {tf+of:7.2f}s (Offset: {of:+8.3f}s){marca}")
+                with open(ruta_dbg, "w", encoding="utf-8") as f_dbg:
+                    f_dbg.write("\n".join(lineas_dbg))
+                log_fn(f"Informe debug guardado en: {os.path.basename(ruta_dbg)}")
+            except Exception as e_dbg:
+                log_fn(f"Aviso: No se pudo guardar debug: {e_dbg}")
+
+        if hacer_transcripcion:
+            log_fn("Generando transcripcion comparativa (original vs montaje final)...")
+            trans_orig = transcribir_pista_a_lista(modelo_idioma, ganador["y_spa_orig"], sr_analisis, idioma="es")
+            trans_final = transcribir_pista_a_lista(modelo_idioma, pista_vis, sr_analisis, idioma="es")
+            base_out, _ = os.path.splitext(ruta_salida)
+            ruta_txt = f"{base_out}_transcripcion.txt"
+            guardar_comparativa_transcripcion(ruta_txt, ganador["nombre"], trans_orig, trans_final)
+            log_fn(f"Transcripcion guardada en: {os.path.basename(ruta_txt)}")
+
         log_fn("COMPLETADO CON EXITO!")
         return True, f"Ganador: {ganador['nombre']} ({modo_resumen})"
 
@@ -142,3 +187,10 @@ def ejecutar_lote_pestanas(lista_configs, log_fn, on_exito, on_error, on_fin):
         on_error(str(e))
     finally:
         on_fin()
+
+
+
+
+
+
+

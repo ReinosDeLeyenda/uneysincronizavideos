@@ -11,6 +11,7 @@ class PestanaEpisodio(ttk.Frame):
     def __init__(self, parent, app, nombre_tab="Episodio 1"):
         super().__init__(parent, padding=6)
         self.app = app
+        self.root = app.root
         self.nombre_tab = nombre_tab
 
         self.ruta_en = tk.StringVar()
@@ -21,6 +22,8 @@ class PestanaEpisodio(ttk.Frame):
         self.usar_pista_inglesa_aux = tk.BooleanVar(value=True)
         self.convertir_pal_ntsc = tk.BooleanVar(value=False)
         self.forzar_recod = tk.BooleanVar(value=False)
+        self.generar_transcripcion = tk.BooleanVar(value=False)
+        self.guardar_debug = tk.BooleanVar(value=False)
         self.ajuste_manual_ms = tk.IntVar(value=0)
         self.idioma_pista1_var = tk.StringVar(value="Espanol (Pista 1)")
         self.codec_var = tk.StringVar(value="FLAC Lossless")
@@ -38,7 +41,7 @@ class PestanaEpisodio(ttk.Frame):
         marco_base.pack(fill="x", pady=4)
 
         ttk.Label(marco_base, text="Master 1080p:", width=16).grid(row=0, column=0, sticky="w", pady=2)
-        ttk.Entry(marco_base, textvariable=self.ruta_en, width=48).grid(row=0, column=1, padx=4, pady=2)
+        ent_en = ttk.Entry(marco_base, textvariable=self.ruta_en, width=48); ent_en.grid(row=0, column=1, padx=4, pady=2); ent_en.bind("<Return>", lambda e: self.establecer_en(self.ruta_en.get().strip("\"")))
         ttk.Button(marco_base, text="Examinar...", command=self.seleccionar_en, width=10).grid(row=0, column=2, pady=2)
 
         ttk.Label(marco_base, text="Guardar Como:", width=16).grid(row=1, column=0, sticky="w", pady=2)
@@ -79,6 +82,9 @@ class PestanaEpisodio(ttk.Frame):
 
         ttk.Label(marco_op, text="Ajuste fino (ms):").grid(row=3, column=0, sticky="w", pady=(4, 0))
         ttk.Spinbox(marco_op, from_=-5000, to=5000, increment=50, textvariable=self.ajuste_manual_ms, width=8).grid(row=3, column=1, sticky="w", padx=4, pady=(4, 0))
+        ttk.Checkbutton(marco_op, text="Generar transcripcion comparativa (.txt)", variable=self.generar_transcripcion).grid(row=3, column=2, columnspan=2, sticky="w", pady=(4, 0))
+        ttk.Checkbutton(marco_op, text="Guardar informe debug (_debug.txt)", variable=self.guardar_debug).grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        ttk.Spinbox(marco_op, from_=-5000, to=5000, increment=50, textvariable=self.ajuste_manual_ms, width=8).grid(row=3, column=1, sticky="w", padx=4, pady=(4, 0))
 
     def actualizar_texto_modo(self):
         if self.modo_var.get() == "fusion":
@@ -96,12 +102,15 @@ class PestanaEpisodio(ttk.Frame):
     def establecer_en(self, ruta):
         rel = a_relativa(ruta)
         self.ruta_en.set(rel)
-        if not self.ruta_salida.get():
-            base, _ = os.path.splitext(rel)
+        base, _ = os.path.splitext(rel)
+        if re.search(r'(1080p|720p|2160p|4k)', os.path.basename(base), re.IGNORECASE):
+            self.ruta_salida.set(f"{base}_Dual.mkv")
+        else:
             self.ruta_salida.set(f"{base}_Dual_1080p.mkv")
 
     def seleccionar_en(self):
-        ruta = filedialog.askopenfilename(initialdir=".", filetypes=[("Videos", "*.mkv *.mp4 *.avi *.mov"), ("Todos", "*.*")])
+        self.root.update()
+        ruta = filedialog.askopenfilename(filetypes=[("Videos", "*.mkv *.mp4 *.avi *.mov"), ("Todos", "*.*")])
         if ruta:
             self.establecer_en(ruta)
 
@@ -113,7 +122,8 @@ class PestanaEpisodio(ttk.Frame):
                 self.lista_box.insert("end", rel)
 
     def anadir_fuentes(self):
-        rutas = filedialog.askopenfilenames(initialdir=".", filetypes=[("Videos y Audios", "*.avi *.mkv *.mp4 *.mp3 *.ac3 *.aac *.wav"), ("Todos", "*.*")])
+        self.root.update()
+        rutas = filedialog.askopenfilenames(filetypes=[("Videos y Audios", "*.avi *.mkv *.mp4 *.mp3 *.ac3 *.aac *.wav"), ("Todos", "*.*")])
         self.anadir_lista_rutas(rutas)
 
     def quitar_fuentes(self):
@@ -126,7 +136,8 @@ class PestanaEpisodio(ttk.Frame):
         self.rutas_fuentes.clear()
 
     def seleccionar_salida(self):
-        ruta = filedialog.asksaveasfilename(initialdir=".", defaultextension=".mkv", filetypes=[("Matroska", "*.mkv")])
+        self.root.update()
+        ruta = filedialog.asksaveasfilename(defaultextension=".mkv", filetypes=[("Matroska", "*.mkv")])
         if ruta:
             self.ruta_salida.set(a_relativa(ruta))
 
@@ -141,6 +152,8 @@ class PestanaEpisodio(ttk.Frame):
             "ruta_salida": self.ruta_salida.get(),
             "pal_ntsc": self.convertir_pal_ntsc.get(),
             "forzar_recodificar": self.forzar_recod.get(),
+            "generar_transcripcion": self.generar_transcripcion.get(),
+            "guardar_debug": self.guardar_debug.get(),
             "codec_salida": self.codec_var.get(),
             "ajuste_ms": self.ajuste_manual_ms.get(),
             "usar_aux": self.usar_pista_inglesa_aux.get(),
@@ -225,10 +238,10 @@ class SincronizadorApp:
         del self.pestanas[idx]
 
     def cargar_lote_automatico(self):
-        masters = filedialog.askopenfilenames(title="1/2 Selecciona TODOS los videos Master 1080p", initialdir=".", filetypes=[("Videos", "*.mkv *.mp4 *.avi"), ("Todos", "*.*")])
+        masters = filedialog.askopenfilenames(title="1/2 Selecciona TODOS los videos Master 1080p", filetypes=[("Videos", "*.mkv *.mp4 *.avi"), ("Todos", "*.*")])
         if not masters:
             return
-        doblajes = filedialog.askopenfilenames(title="2/2 Selecciona TODOS los archivos de doblaje candidatos", initialdir=".", filetypes=[("Videos y Audios", "*.avi *.mkv *.mp4 *.mp3 *.ac3 *.aac *.wav"), ("Todos", "*.*")])
+        doblajes = filedialog.askopenfilenames(title="2/2 Selecciona TODOS los archivos de doblaje candidatos", filetypes=[("Videos y Audios", "*.avi *.mkv *.mp4 *.mp3 *.ac3 *.aac *.wav"), ("Todos", "*.*")])
         if not doblajes:
             return
 
@@ -312,3 +325,11 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = SincronizadorApp(root)
     root.mainloop()
+
+
+
+
+
+
+
+
