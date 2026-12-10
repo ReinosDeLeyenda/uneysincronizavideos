@@ -115,36 +115,56 @@ def evaluar_sincronizacion_sin_perdida(y_1080_en, y_ref, y_spa, sr, ajuste_seg, 
         t_curr, o_curr = tiempos_base[i_ini], offsets_base[i_ini]
         mejor_t_corte = (t_prev + t_curr) / 2.0
 
-        for t_sub in np.arange(t_prev + 1.0, t_curr, 1.0):
-            v_i = max(0.0, t_sub + min(o_prev, o_curr) - 2.0)
-            v_f = min(dur_1080, t_sub + max(o_prev, o_curr) + 6.0)
-            t_e, c_e = buscar_bloque_global(y_1080_en, y_ref, sr, t_sub, 4.0, v_i, v_f, solo_envolvente=solo_env)
-            if t_e is not None and c_e > 0.25:
-                if abs(((t_e - t_sub) + ajuste_total) - o_curr) < abs(((t_e - t_sub) + ajuste_total) - o_prev):
-                    mejor_t_corte = float(t_sub)
-                    break
+        # Buscar el punto de maximo silencio (minima energia) en esa frontera para cortar sin tocar dialogos
+        min_energia = 1e9
+        for t_sub in np.arange(t_prev + 2.0, t_curr - 1.0, 0.25):
+            i_m = int(t_sub * sr)
+            f_m = min(len(y_spa), int((t_sub + 0.5) * sr))
+            if f_m > i_m:
+                energia = float(np.mean(np.abs(y_spa[i_m:f_m])))
+                if energia < min_energia:
+                    min_energia = energia
+                    mejor_t_corte = float(t_sub + 0.25)
 
         # Garantizar orden estrictamente creciente
         mejor_t_corte = max(fronteras[-1] + 1.0, mejor_t_corte)
         fronteras.append(mejor_t_corte)
     fronteras.append(dur_ref)
 
-    # 2. Construir la malla estrictamente particionada por las fronteras
-    tiempos_ancla, offsets_ancla = [], []
-    saltos_reales = len(indices_corte) - 2
-
+    # 2. Calcular rectas por acto y ajustar el fin de cada acto para evitar cualquier solapamiento en destino
+    rectas = []
     for seg_idx in range(len(indices_corte) - 1):
         i_ini, i_fin = indices_corte[seg_idx], indices_corte[seg_idx + 1]
         t_seg, o_seg = tiempos_base[i_ini:i_fin], offsets_base[i_ini:i_fin]
-        t_inicio_bloque = fronteras[seg_idx]
-        t_fin_bloque = fronteras[seg_idx + 1] - (0.05 if seg_idx < len(indices_corte) - 2 else 0.0)
-
         if len(t_seg) >= 3:
             pend, inter = np.polyfit(t_seg, o_seg, 1)
             pend = float(np.clip(pend, -0.0025, 0.0025))
             inter = float(np.median(o_seg - pend * t_seg))
         else:
             pend, inter = 0.0, float(np.median(o_seg))
+        rectas.append((pend, inter))
+
+    tiempos_ancla, offsets_ancla = [], []
+    saltos_reales = len(indices_corte) - 2
+
+    for seg_idx in range(len(rectas)):
+        pend, inter = rectas[seg_idx]
+        t_inicio_bloque = fronteras[seg_idx]
+        t_fin_bloque = fronteras[seg_idx + 1]
+
+        # Si el siguiente acto tiene un offset mas negativo (audio castellano sobrante),
+        # recortar el final de este acto en origen para que no pise el inicio del siguiente en destino
+        if seg_idx < len(rectas) - 1:
+            pend_next, inter_next = rectas[seg_idx + 1]
+            t_corte_next = fronteras[seg_idx + 1]
+            dest_inicio_next = t_corte_next + (pend_next * t_corte_next + inter_next)
+            # Resolver t_fin_real + (pend * t_fin_real + inter) = dest_inicio_next
+            t_fin_exacto = (dest_inicio_next - inter) / (1.0 + pend)
+            if t_inicio_bloque + 0.5 < t_fin_exacto < t_fin_bloque:
+                t_fin_bloque = t_fin_exacto
+
+        if t_fin_bloque <= t_inicio_bloque + 0.1:
+            continue
 
         t_grid = np.linspace(t_inicio_bloque, t_fin_bloque, max(8, int((t_fin_bloque - t_inicio_bloque) / 2.0)))
         tiempos_ancla.extend(t_grid.tolist())
@@ -178,3 +198,6 @@ def evaluar_sincronizacion_sin_perdida(y_1080_en, y_ref, y_spa, sr, ajuste_seg, 
     }
 
     return {"tiempos_ancla": tiempos_ancla, "offsets_ancla": offsets_ancla, "offset_med": mediana_global, "es_lineal": es_lineal_directo, "score": score, "dur_ref": dur_ref, "dur_1080": dur_1080, "debug_info": debug_info}
+
+
+
