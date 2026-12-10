@@ -1,10 +1,9 @@
-import numpy as np
+﻿import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-def generar_imagen_ondas(y_1080_en, y_c1_spa, y_c1_eng, y_c2_spa, y_c2_eng, y_final_spa, sr, y_pares=None, ruta_imagen="comparativa_ondas.png"):
-    """Genera una imagen PNG comparando todas las pistas con marcas cada 5 minutos."""
+def generar_imagen_ondas(y_1080_en, candidatos, sr, ruta_imagen="comparativa_ondas.png"):
     paso = max(1, sr // 10)
 
     def envolvente(senal):
@@ -15,64 +14,41 @@ def generar_imagen_ondas(y_1080_en, y_c1_spa, y_c1_eng, y_c2_spa, y_c2_eng, y_fi
         return np.max(np.abs(bloques), axis=1)
 
     env_en = envolvente(y_1080_en)
-    env_c1_spa = envolvente(y_c1_spa)
-    env_c1_eng = envolvente(y_c1_eng)
-    env_c2_spa = envolvente(y_c2_spa)
-    env_c2_eng = envolvente(y_c2_eng)
-    env_final = envolvente(y_final_spa)
+    ganador = candidatos[0]
+    env_ganador = envolvente(ganador["pista"])
 
-    tiene_pares = y_pares is not None and len(y_pares) > 0
-    num_paneles = 5 if tiene_pares else 4
-
-    desplazamiento_c2 = len(env_en) / 1200.0
+    num_paneles = 2 + len(candidatos)
     t_en = np.arange(len(env_en)) / 600.0
-    t_c1_spa = np.arange(len(env_c1_spa)) / 600.0
-    t_c1_eng = np.arange(len(env_c1_eng)) / 600.0
-    t_c2_spa = (np.arange(len(env_c2_spa)) / 600.0) + desplazamiento_c2
-    t_c2_eng = (np.arange(len(env_c2_eng)) / 600.0) + desplazamiento_c2
-    t_final = np.arange(len(env_final)) / 600.0
+    t_ganador = np.arange(len(env_ganador)) / 600.0
 
-    fig, axes = plt.subplots(num_paneles, 1, figsize=(18, 2.5 * num_paneles), sharex=True, dpi=120)
+    fig, axes = plt.subplots(num_paneles, 1, figsize=(18, 2.2 * num_paneles), sharex=True, dpi=120)
     fig.patch.set_facecolor("#181818")
     fondo_ejes = "#222222"
 
-    # 1. Referencia 1080p Inglés
     axes[0].set_facecolor(fondo_ejes)
     axes[0].plot(t_en, env_en, color="#4fc3f7", linewidth=0.5)
-    axes[0].set_title("1. Pista Original 1080p (Inglés - Referencia Doble)", color="white", fontsize=11, pad=5)
+    axes[0].set_title("1. Pista Maestra 1080p (Ingles)", color="white", fontsize=11, pad=5)
 
-    # 2. Capítulos antiguos - Castellano
     axes[1].set_facecolor(fondo_ejes)
-    axes[1].plot(t_c1_spa, env_c1_spa, color="#ffb74d", linewidth=0.5, label="Cap. 1 Castellano")
-    axes[1].plot(t_c2_spa, env_c2_spa, color="#ba68c8", linewidth=0.5, label="Cap. 2 Castellano")
-    axes[1].set_title("2. Archivos Separados - Pistas en Castellano (#0:0)", color="white", fontsize=11, pad=5)
-    axes[1].legend(loc="upper right", facecolor="#333333", labelcolor="white", fontsize=8)
+    axes[1].plot(t_ganador, env_ganador, color="#81c784", linewidth=0.5)
+    axes[1].set_title(f"2. RESULTADO GANADOR SINCRONIZADO -> {ganador['nombre']} (Score: {ganador['score']:.3f})", color="#81c784", fontsize=11, pad=5, fontweight="bold")
 
-    # 3. Capítulos antiguos - Inglés Aux
-    axes[2].set_facecolor(fondo_ejes)
-    axes[2].plot(t_c1_eng, env_c1_eng, color="#4db6ac", linewidth=0.5, label="Cap. 1 Inglés Aux")
-    axes[2].plot(t_c2_eng, env_c2_eng, color="#f06292", linewidth=0.5, label="Cap. 2 Inglés Aux")
-    axes[2].set_title("3. Archivos Separados - Pistas en Inglés de Referencia (#0:1)", color="white", fontsize=11, pad=5)
-    axes[2].legend(loc="upper right", facecolor="#333333", labelcolor="white", fontsize=8)
+    colores = ["#ffb74d", "#ba68c8", "#4db6ac", "#f06292", "#ffd54f", "#90a4ae"]
+    for idx, cand in enumerate(candidatos):
+        ax = axes[2 + idx]
+        env_c = envolvente(cand["y_spa_orig"])
+        t_c = np.arange(len(env_c)) / 600.0
+        color = colores[idx % len(colores)]
+        ax.set_facecolor(fondo_ejes)
+        ax.plot(t_c, env_c, color=color, linewidth=0.5)
+        etiqueta_en = "Con Ref. Ingles" if cand["tiene_en"] else "Solo Castellano"
+        ax.set_title(f"Candidato #{idx+1}: {cand['nombre']} [{etiqueta_en} | Score: {cand['score']:.3f} | Offset: {cand.get('offset_med', cand.get('offset', 0.0)):+.2f}s]", color="white", fontsize=10, pad=5)
 
-    # 4. Pista resultante fusionada
-    axes[3].set_facecolor(fondo_ejes)
-    axes[3].plot(t_final, env_final, color="#81c784", linewidth=0.5)
-    axes[3].set_title("4. Pista Castellano Fusionada y Sincronizada (Resultado Final)", color="white", fontsize=11, pad=5)
-
-    # 5. Fuente alternativa ("Pares") si se ha seleccionado
-    if tiene_pares:
-        env_pares = envolvente(y_pares)
-        t_pares = np.arange(len(env_pares)) / 600.0
-        axes[4].set_facecolor(fondo_ejes)
-        axes[4].plot(t_pares, env_pares, color="#ffd54f", linewidth=0.5)
-        axes[4].set_title("5. Pares / Fuente Alternativa para Comparación", color="white", fontsize=11, pad=5)
-
-    max_min = int(np.ceil(len(env_en) / 600.0)) + 1
+    max_min = int(np.ceil(max(len(env_en), max(len(envolvente(c["y_spa_orig"])) for c in candidatos)) / 600.0)) + 1
     ticks_5m = np.arange(0, max_min, 5)
     etiquetas_5m = [f"{m}m" for m in ticks_5m]
 
-    for idx, ax in enumerate(axes):
+    for ax in axes:
         ax.set_ylabel("Amplitud", color="#cccccc", fontsize=9)
         ax.tick_params(colors="#cccccc", labelsize=8, labelbottom=True)
         ax.set_xticks(ticks_5m)
@@ -80,8 +56,67 @@ def generar_imagen_ondas(y_1080_en, y_c1_spa, y_c1_eng, y_c2_spa, y_c2_eng, y_fi
         ax.grid(True, which="major", color="#444444", linestyle="--", linewidth=0.6)
         ax.set_ylim(0, 1.05)
 
-    axes[-1].set_xlabel("Tiempo del episodio doble (Marcas cada 5 minutos)", color="white", fontsize=10, labelpad=6)
+    axes[-1].set_xlabel("Tiempo (Marcas cada 5 minutos)", color="white", fontsize=10, labelpad=6)
 
     plt.tight_layout()
     plt.savefig(ruta_imagen, facecolor=fig.get_facecolor())
     plt.close(fig)
+
+def generar_previsualizacion_previa(y_1080_en, lista_previa, sr, ruta_imagen="previsualizacion_ondas.png"):
+    """Genera y abre una grafica comparativa de todos los archivos antes de sincronizar."""
+    paso = max(1, sr // 10)
+
+    def envolvente(senal):
+        if senal is None or len(senal) == 0:
+            return np.zeros(1)
+        recorte = senal[: (len(senal) // paso) * paso]
+        bloques = recorte.reshape(-1, paso)
+        return np.max(np.abs(bloques), axis=1)
+
+    env_en = envolvente(y_1080_en)
+    num_paneles = 1 + len(lista_previa)
+    t_en = np.arange(len(env_en)) / 600.0
+
+    fig, axes = plt.subplots(num_paneles, 1, figsize=(18, 2.2 * num_paneles), sharex=True, dpi=120)
+    if num_paneles == 1:
+        axes = [axes]
+    fig.patch.set_facecolor("#181818")
+    fondo_ejes = "#222222"
+
+    axes[0].set_facecolor(fondo_ejes)
+    axes[0].plot(t_en, env_en, color="#4fc3f7", linewidth=0.5)
+    dur_en_min = len(y_1080_en) / sr / 60.0
+    axes[0].set_title(f"BASE 1080p (Ingles) - Duracion: {dur_en_min:.2f} min", color="#4fc3f7", fontsize=11, pad=5, fontweight="bold")
+
+    colores = ["#ffb74d", "#ba68c8", "#4db6ac", "#f06292", "#ffd54f", "#81c784"]
+    max_len_env = len(env_en)
+
+    for idx, item in enumerate(lista_previa):
+        ax = axes[1 + idx]
+        env_c = envolvente(item["y"])
+        max_len_env = max(max_len_env, len(env_c))
+        t_c = np.arange(len(env_c)) / 600.0
+        color = colores[idx % len(colores)]
+        ax.set_facecolor(fondo_ejes)
+        ax.plot(t_c, env_c, color=color, linewidth=0.5)
+        dur_min = len(item["y"]) / sr / 60.0
+        diff_seg = (len(item["y"]) - len(y_1080_en)) / sr
+        ax.set_title(f"Archivo #{idx+1}: {item['nombre']} | Pista: {item['info_pista']} | Duracion: {dur_min:.2f} min ({diff_seg:+.1f}s vs 1080p)", color="white", fontsize=10, pad=5)
+
+    max_min = int(np.ceil(max_len_env / 600.0)) + 1
+    ticks_5m = np.arange(0, max_min, 5)
+    etiquetas_5m = [f"{m}m" for m in ticks_5m]
+
+    for ax in axes:
+        ax.set_ylabel("Amplitud", color="#cccccc", fontsize=9)
+        ax.tick_params(colors="#cccccc", labelsize=8, labelbottom=True)
+        ax.set_xticks(ticks_5m)
+        ax.set_xticklabels(etiquetas_5m)
+        ax.grid(True, which="major", color="#444444", linestyle="--", linewidth=0.6)
+        ax.set_ylim(0, 1.05)
+
+    axes[-1].set_xlabel("Tiempo (Marcas cada 5 minutos)", color="white", fontsize=10, labelpad=6)
+    plt.tight_layout()
+    plt.savefig(ruta_imagen, facecolor=fig.get_facecolor())
+    plt.close(fig)
+
