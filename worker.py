@@ -6,7 +6,7 @@ from faster_whisper import WhisperModel
 
 from ffmpeg_utils import inspeccionar_pistas, extraer_pista_wav, crear_mkv_dual_directo, crear_mkv_dual_lossless_tramos
 from audio_sync import evaluar_sincronizacion_sin_perdida
-from visualizador import generar_imagen_ondas
+from visualizador import generar_imagen_ondas, generar_zoom_cortes_debug
 from idioma_utils import obtener_duracion_archivo, clasificar_pistas_archivo, transcribir_pista_a_lista, guardar_comparativa_transcripcion
 from montaje_utils import ensamblar_tramos_en_buffer, generar_vista_previa_rapida
 from fusion_worker import ejecutar_modo_fusion
@@ -143,6 +143,10 @@ def procesar_un_episodio(config, log_fn, modelo_idioma=None):
                 with open(ruta_dbg, "w", encoding="utf-8") as f_dbg:
                     f_dbg.write("\n".join(lineas_dbg))
                 log_fn(f"Informe debug guardado en: {os.path.basename(ruta_dbg)}")
+
+                ruta_zoom = f"{base_dbg}_zoom_cortes.png"
+                if generar_zoom_cortes_debug(y_1080_en, ganador["y_spa_orig"], pista_vis, dbg.get("anclas_finales", []), sr_analisis, ruta_imagen=ruta_zoom):
+                    log_fn(f"Grafica zoom de cortes guardada en: {os.path.basename(ruta_zoom)}")
             except Exception as e_dbg:
                 log_fn(f"Aviso: No se pudo guardar debug: {e_dbg}")
 
@@ -187,6 +191,7 @@ def ejecutar_lote_pestanas(lista_configs, log_fn, on_exito, on_error, on_fin):
         on_error(str(e))
     finally:
         on_fin()
+
 
 
 

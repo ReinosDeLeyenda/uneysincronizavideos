@@ -115,16 +115,33 @@ def evaluar_sincronizacion_sin_perdida(y_1080_en, y_ref, y_spa, sr, ajuste_seg, 
         t_curr, o_curr = tiempos_base[i_ini], offsets_base[i_ini]
         mejor_t_corte = (t_prev + t_curr) / 2.0
 
-        # Buscar el punto de maximo silencio (minima energia) en esa frontera para cortar sin tocar dialogos
-        min_energia = 1e9
-        for t_sub in np.arange(t_prev + 2.0, t_curr - 1.0, 0.25):
-            i_m = int(t_sub * sr)
-            f_m = min(len(y_spa), int((t_sub + 0.5) * sr))
-            if f_m > i_m:
-                energia = float(np.mean(np.abs(y_spa[i_m:f_m])))
-                if energia < min_energia:
-                    min_energia = energia
-                    mejor_t_corte = float(t_sub + 0.25)
+        # Determinar segundo a segundo en la frontera [t_prev, t_curr] donde el audio deja de coincidir con o_prev y empieza a coincidir con o_curr
+        mejor_t_corte = (t_prev + t_curr) / 2.0
+        for t_sub in np.arange(t_prev + 1.0, t_curr, 1.0):
+            i_o = int(t_sub * sr)
+            f_o = min(len(y_ref), int((t_sub + 5.0) * sr))
+            if f_o <= i_o + sr:
+                continue
+            trozo_ref = y_ref[i_o:f_o]
+            if np.std(trozo_ref) < 1e-4:
+                continue
+            trozo_ref_n = (trozo_ref - np.mean(trozo_ref)) / (np.std(trozo_ref) + 1e-8)
+
+            def corr_en_offset(off_test):
+                i_d = int((t_sub + off_test) * sr)
+                f_d = i_d + len(trozo_ref_n)
+                if i_d < 0 or f_d > len(y_1080_en):
+                    return -1.0
+                trozo_d = y_1080_en[i_d:f_d]
+                trozo_d_n = (trozo_d - np.mean(trozo_d)) / (np.std(trozo_d) + 1e-8)
+                return float(np.mean(trozo_ref_n * trozo_d_n))
+
+            c_prev = corr_en_offset(o_prev)
+            c_curr = corr_en_offset(o_curr)
+            # En cuanto la coincidencia con el nuevo acto supera claramente a la del anterior, fijar el corte justo antes
+            if c_curr > 0.25 and c_curr > c_prev + 0.08:
+                mejor_t_corte = max(t_prev + 0.5, float(t_sub - 0.5))
+                break
 
         # Garantizar orden estrictamente creciente
         mejor_t_corte = max(fronteras[-1] + 1.0, mejor_t_corte)
@@ -198,6 +215,11 @@ def evaluar_sincronizacion_sin_perdida(y_1080_en, y_ref, y_spa, sr, ajuste_seg, 
     }
 
     return {"tiempos_ancla": tiempos_ancla, "offsets_ancla": offsets_ancla, "offset_med": mediana_global, "es_lineal": es_lineal_directo, "score": score, "dur_ref": dur_ref, "dur_1080": dur_1080, "debug_info": debug_info}
+
+
+
+
+
 
 
 
